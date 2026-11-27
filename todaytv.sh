@@ -1,0 +1,54 @@
+#!/bin/bash
+
+INTERVAL=1200
+
+while true; do
+    START=$(date +%s)
+
+    while read -r id season episode; do
+        ./bin/autoprime "$id" "$season" "$episode"
+    done <<EOF
+117488 4 2
+136275 5 5
+136275 5 4
+136275 5 3
+136275 5 2
+136275 5 1
+292742 1 10
+171802 1 1
+171802 1 2
+171802 1 3
+171802 1 4
+171802 1 5
+171802 1 6
+171802 1 7
+171802 1 8
+46923 11 3
+46923 11 2
+46923 11 1
+314360 1 1
+314360 1 2
+314360 1 3
+314360 1 4
+314360 1 5
+314360 1 6
+314360 1 7
+314360 1 8
+14658 51 10
+332205 1 1
+332205 1 2
+110381 7 11
+280685 3 4
+94686 10 19
+30957 39 10
+318433 2 4
+318433 2 3
+EOF
+
+    ELAPSED=$(($(date +%s) - START))
+    REMAINING=$((INTERVAL - ELAPSED))
+
+    if [ "$REMAINING" -gt 0 ]; then
+        sleep "$REMAINING"
+    fi
+done

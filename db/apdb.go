@@ -54,10 +54,13 @@ type PVideo struct {
 }
 
 type PVideoInfo struct {
-	ID     string `bson:"_id" json:"id"`
-	Link   string `json:"link"`
-	Host   string `json:"host"`
-	HostID int    `json:"host_id"`
+	ID      string `bson:"_id" json:"id"`
+	Link    string `json:"link"`
+	Host    string `json:"host"`
+	HostID  int    `json:"host_id"`
+	TmdbD   int64  `bson:"tmdb_id" json:"tmdb_id"`
+	Season  int    `bson:"season" json:"season"`
+	Episode int    `bson:"episode" json:"episode"`
 }
 
 type BShow struct {

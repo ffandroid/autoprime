@@ -6,12 +6,21 @@ import (
 	"path/filepath"
 	"strconv"
 
+	"github.com/ffandroid/autoprime/scheduler"
 	"github.com/ffandroid/autoprime/services"
 )
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "web" {
+		if err := scheduler.Serve(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) != 4 {
 		fmt.Fprintf(os.Stderr, "Usage: %s <tmdb_id> <season> <episode>\n", filepath.Base(os.Args[0]))
+		fmt.Fprintf(os.Stderr, "       %s web\n", filepath.Base(os.Args[0]))
 		os.Exit(2)
 	}
 

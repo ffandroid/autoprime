@@ -100,6 +100,10 @@ func AddVideo(tmdb_id int64, s, e int) {
 	} else {
 		servers = GetEpisodeVideos(tmdb_id, s, e)
 	}
+	SubmitVideos(tmdb_id, s, e, servers)
+}
+
+func SubmitVideos(tmdb_id int64, s, e int, servers []db.Servers) {
 	for _, video := range servers {
 		var domainID int
 		switch video.Name {
@@ -117,7 +121,7 @@ func AddVideo(tmdb_id int64, s, e int) {
 			continue
 		}
 
-		resolved := GetFinalUrl(video.Key)
+		resolved := GetFinalUrl(video.Key, tmdb_id, s, e)
 		if videoID := videoIDFromLink(resolved.Link); videoID != "" {
 			PostVideo(tmdb_id, s, e, domainID, videoID)
 		}
@@ -201,7 +205,7 @@ func PostVideo(tmdb_id int64, s, e, domain_id int, video_id string) {
 	}
 }
 
-func GetFinalUrl(key string) db.PVideoInfo {
+func GetFinalUrl(key string, tmdb_id int64, s, e int) db.PVideoInfo {
 	pVideoInfo := repos.FindPVideoInfo(key)
 	if pVideoInfo.Link != "" {
 		fmt.Println("Get", key, "=>", pVideoInfo.Link, " in DB")
@@ -217,6 +221,9 @@ func GetFinalUrl(key string) db.PVideoInfo {
 	ua := cf.UserAgent
 
 	murl := fmt.Sprintf("https://primesrc.me/api/v1/l?key=%s", key)
+	fmt.Printf(`
+	curl --proxy socks5://%s:1080 -H "cookie: %s" -H "User-Agent: %s" "%s"
+	`, tailscaleIP, cookie, ua, murl)
 
 	req, err := http.NewRequest("GET", murl, nil)
 	if err != nil {
@@ -235,7 +242,7 @@ func GetFinalUrl(key string) db.PVideoInfo {
 	//fc, err := os.ReadFile("/Users/mpro/go/src/autoprime/cookie.txt")
 	//cookie := string(fc)
 
-	req.Header.Set("Referer", "https://primewire.mov/")
+	//req.Header.Set("Referer", "https://primewire.mov/")
 	req.Header.Set("User-Agent", ua)
 	req.Header.Set("Accept-Language", "en-US,en;q=0.9")
 	req.Header.Set("Cookie", cookie)
@@ -251,13 +258,16 @@ func GetFinalUrl(key string) db.PVideoInfo {
 	}
 	defer resp.Body.Close()
 	bctn, err := io.ReadAll(resp.Body)
-	//fmt.Println(string(bctn))
+	fmt.Println(string(bctn))
 	if err != nil {
 		return pVideoInfo
 	}
 	json.Unmarshal(bctn, &pVideoInfo)
 	if pVideoInfo.Link != "" {
 		pVideoInfo.ID = key
+		pVideoInfo.TmdbD = tmdb_id
+		pVideoInfo.Season = s
+		pVideoInfo.Episode = e
 	}
 
 	if pVideoInfo.Link != "" {

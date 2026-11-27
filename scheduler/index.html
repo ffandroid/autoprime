@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Episode scheduler</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #10161c; color: #edf4fa; font: 1rem/1.5 system-ui, sans-serif; color-scheme: dark; }
+  main { width: min(70rem, calc(100% - 2rem)); margin: 3rem auto; }
+  header { border-bottom: 1px solid #334350; margin-bottom: 1.5rem; padding-bottom: 1rem; }
+  h1, h2, p { margin: 0; }
+  h1 { font-size: clamp(2rem, 6vw, 3rem); letter-spacing: -.045em; }
+  h2 { font-size: 1.2rem; }
+  p { color: #a9bbc9; }
+  .layout { display: grid; grid-template-columns: minmax(17rem, 1fr) minmax(0, 2fr); gap: 1rem; align-items: start; }
+  section { background: #17212a; border: 1px solid #334350; border-radius: .85rem; padding: 1.25rem; }
+  label { display: block; margin-top: 1rem; font-weight: 600; }
+  input, textarea { display: block; width: 100%; margin-top: .4rem; padding: .65rem; background: #10161c; color: inherit; border: 1px solid #425665; border-radius: .4rem; font: inherit; }
+  textarea { font-family: ui-monospace, monospace; resize: vertical; }
+  .hint { font-size: .875rem; margin-top: .3rem; }
+  button { background: #9ce5c5; color: #10231b; font: inherit; font-weight: 700; border: 0; border-radius: .4rem; padding: .55rem .85rem; cursor: pointer; }
+  button:disabled { opacity: .45; cursor: default; }
+  .add { margin-top: 1.2rem; width: 100%; }
+  .heading { display: flex; justify-content: space-between; align-items: center; gap: .5rem; margin-bottom: .75rem; }
+  a { color: #9ce5c5; }
+  .table { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; text-align: left; font-size: .875rem; }
+  th, td { padding: .65rem .4rem; border-top: 1px solid #334350; }
+  th, .episode { white-space: nowrap; }
+  td button { background: #263744; color: #edf4fa; font-weight: 600; }
+  @media (max-width: 50rem) { .layout { grid-template-columns: 1fr; } main { margin-top: 1.5rem; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Episode scheduler</h1>
+    <p>Checks repeat every 20 minutes until both Luluvdoo and Vidmoly are available.</p>
+  </header>
+  <div class="layout">
+    <section>
+      <h2>Schedule episodes</h2>
+      <form action="/schedule" method="post">
+        <label for="episodes">Episodes</label>
+        <textarea id="episodes" name="episodes" rows="6" placeholder="292742 1 9" aria-describedby="episode-format" required></textarea>
+        <p class="hint" id="episode-format">One episode per line. Enter TMDB ID, season, and episode.</p>
+        <label for="first">First run (Europe/Paris)</label>
+        <input id="first" name="first" type="datetime-local" value="{{.Now}}" required>
+        <label for="limit">Maximum retries</label>
+        <input id="limit" name="limit" type="number" min="0" step="1" value="12" aria-describedby="retry-hint" required>
+        <p class="hint" id="retry-hint">The first check is separate. Use 0 to check once.</p>
+        <button class="add">Schedule</button>
+      </form>
+    </section>
+    <section>
+      <div class="heading"><h2>Scheduled episodes</h2><a href="/">Refresh</a></div>
+      {{if .Jobs}}
+      <div class="table">
+        <table>
+          <thead><tr><th scope="col">Episode</th><th scope="col">Next check</th><th scope="col">Checks</th><th scope="col">Status</th><th scope="col">Action</th></tr></thead>
+          <tbody>
+          {{range .Jobs}}
+          <tr>
+            <td class="episode">{{.TMDB}} · S{{.Season}} E{{.Episode}}</td>
+            <td>{{if not .Next.IsZero}}{{date .Next}}{{else}}—{{end}}</td>
+            <td>{{.Attempts}}</td>
+            <td>{{.Status}}</td>
+            <td><form action="/schedule/{{.ID}}/reset" method="post"><button title="Clear the check count and run again now" {{if eq .Status "Running"}}disabled{{end}}>Reset</button></form></td>
+          </tr>
+          {{end}}
+          </tbody>
+        </table>
+      </div>
+      {{else}}<p>No episodes scheduled.</p>{{end}}
+    </section>
+  </div>
+</main>
+</body>
+</html>
