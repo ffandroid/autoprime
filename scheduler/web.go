@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"html/template"
 	"log"
+	"maps"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -19,25 +21,39 @@ import (
 	"github.com/ffandroid/autoprime/services"
 )
 
-const retryInterval = 20 * time.Minute
+const (
+	retryInterval            = 20 * time.Minute
+	minimumStartSpacing      = time.Minute
+	maxEpisodesPerSubmission = 1000
+)
 
 //go:embed index.html
 var pageHTML string
 
 type job struct {
-	ID              int
+	ID              int64
 	TMDB            int64
 	Season, Episode int
 	Limit, Attempts int
 	Next            time.Time
 	Status          string
+	Phase           string          `json:",omitempty"`
+	Posted          map[int]int     `json:",omitempty"`
+	PostedIDs       map[string]bool `json:",omitempty"`
+}
+
+type dashboard struct {
+	Jobs   []job
+	Now    string
+	Totals map[int]int
 }
 
 type queue struct {
-	mu   sync.Mutex
-	jobs []job
-	path string
-	zone *time.Location
+	nextStart time.Time
+	mu        sync.Mutex
+	jobs      []job
+	path      string
+	zone      *time.Location
 }
 
 func Serve() error {
@@ -61,6 +77,7 @@ func Serve() error {
 		for i := range q.jobs {
 			if q.jobs[i].Status == "Running" {
 				q.jobs[i].Status = "Interrupted"
+				q.jobs[i].Phase = ""
 			}
 		}
 	} else if !os.IsNotExist(err) {
@@ -71,31 +88,48 @@ func Serve() error {
 		"date": func(t time.Time) string { return t.In(zone).Format("02 Jan 2006 · 15:04") },
 	}).Parse(pageHTML))
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
-		q.mu.Lock()
-		jobs := append([]job(nil), q.jobs...)
-		q.mu.Unlock()
-		if err := page.Execute(w, struct {
-			Jobs []job
-			Now  string
-		}{jobs, time.Now().In(zone).Format("2006-01-02T15:04")}); err != nil {
-			log.Print(err)
+	render := func(name string) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("Cache-Control", "no-store")
+			if err := page.ExecuteTemplate(w, name, q.dashboard()); err != nil {
+				log.Print(err)
+			}
 		}
-	})
+	}
+	mux.HandleFunc("GET /{$}", render("schedule"))
+	mux.HandleFunc("GET /schedule/status", render("status"))
 	mux.HandleFunc("POST /schedule", q.add)
 	mux.HandleFunc("POST /schedule/{id}/reset", q.reset)
+	mux.HandleFunc("POST /schedule/{id}/delete", q.delete)
 	server := http.Server{
-		Addr:              "127.0.0.1:8080",
+		Addr:              "0.0.0.0:8081",
 		Handler:           http.NewCrossOriginProtection().Handler(mux),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
-	listener, err := net.Listen("tcp", server.Addr)
+	listener, err := net.Listen("tcp4", server.Addr)
 	if err != nil {
 		return err
 	}
 	go q.run()
-	log.Print("Episode scheduler available at http://127.0.0.1:8080")
+	log.Printf("Episode scheduler listening on %s", listener.Addr())
 	return server.Serve(listener)
+}
+
+func (q *queue) dashboard() dashboard {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	data := dashboard{
+		Jobs:   append([]job(nil), q.jobs...),
+		Now:    time.Now().In(q.zone).Format("2006-01-02T15:04"),
+		Totals: make(map[int]int),
+	}
+	for _, entry := range data.Jobs {
+		for domain, count := range entry.Posted {
+			data.Totals[domain] += count
+		}
+	}
+	return data
 }
 
 // save replaces the schedule atomically. The caller holds q.mu.
@@ -152,12 +186,25 @@ func (q *queue) add(w http.ResponseWriter, r *http.Request) {
 		}
 		tmdb, tmdbErr := strconv.ParseInt(fields[0], 10, 64)
 		s, seasonErr := strconv.Atoi(fields[1])
-		e, episodeErr := strconv.Atoi(fields[2])
-		if tmdbErr != nil || seasonErr != nil || episodeErr != nil || tmdb <= 0 || s < 0 || e <= 0 {
-			http.Error(w, fmt.Sprintf("Invalid episode on line %d", i+1), http.StatusBadRequest)
+		startText, endText, isRange := strings.Cut(fields[2], "-")
+		if !isRange {
+			endText = startText
+		}
+		start, startErr := strconv.Atoi(startText)
+		end, endErr := strconv.Atoi(endText)
+		isMovie := s == 0 && start == 0 && !isRange
+		if tmdbErr != nil || seasonErr != nil || startErr != nil || endErr != nil || tmdb <= 0 || s < 0 || (!isMovie && start <= 0) || end < start {
+			http.Error(w, fmt.Sprintf("Invalid episode or range on line %d", i+1), http.StatusBadRequest)
 			return
 		}
-		entries = append(entries, job{TMDB: tmdb, Season: s, Episode: e, Limit: limit, Next: first, Status: "Scheduled"})
+		count := end - start + 1
+		if count > maxEpisodesPerSubmission-len(entries) {
+			http.Error(w, fmt.Sprintf("Schedule at most %d episodes per submission", maxEpisodesPerSubmission), http.StatusBadRequest)
+			return
+		}
+		for offset := 0; offset < count; offset++ {
+			entries = append(entries, job{TMDB: tmdb, Season: s, Episode: start + offset, Limit: limit, Next: first, Status: "Scheduled"})
+		}
 	}
 	if len(entries) == 0 {
 		http.Error(w, "Enter at least one episode", http.StatusBadRequest)
@@ -166,24 +213,28 @@ func (q *queue) add(w http.ResponseWriter, r *http.Request) {
 
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	jobs := append([]job(nil), q.jobs...)
-	for _, entry := range entries {
-		entry.ID = len(jobs) + 1
-		jobs = append(jobs, entry)
+	lastID := time.Now().UnixNano()
+	for _, entry := range q.jobs {
+		lastID = max(lastID, entry.ID)
 	}
-	q.saveAndRedirect(w, r, jobs)
+	for i := range entries {
+		lastID++
+		entries[i].ID = lastID
+	}
+	q.saveAndRedirect(w, r, append(entries, q.jobs...))
 }
 
 func (q *queue) reset(w http.ResponseWriter, r *http.Request) {
-	id, err := strconv.Atoi(r.PathValue("id"))
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if err != nil || id < 1 || id > len(q.jobs) {
+	index := q.indexOf(id)
+	if err != nil || index < 0 {
 		http.NotFound(w, r)
 		return
 	}
 	jobs := append([]job(nil), q.jobs...)
-	entry := &jobs[id-1]
+	entry := &jobs[index]
 	if entry.Status == "Running" {
 		http.Error(w, "Wait for the current run before resetting this episode", http.StatusConflict)
 		return
@@ -192,6 +243,28 @@ func (q *queue) reset(w http.ResponseWriter, r *http.Request) {
 	entry.Status = "Scheduled"
 	entry.Next = time.Now()
 	q.saveAndRedirect(w, r, jobs)
+}
+
+func (q *queue) delete(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	index := q.indexOf(id)
+	if err != nil || index < 0 {
+		http.NotFound(w, r)
+		return
+	}
+	if q.jobs[index].Status == "Running" {
+		http.Error(w, "Wait for the current run before deleting this episode", http.StatusConflict)
+		return
+	}
+	jobs := slices.Delete(slices.Clone(q.jobs), index, index+1)
+	q.saveAndRedirect(w, r, jobs)
+}
+
+// The caller holds q.mu.
+func (q *queue) indexOf(id int64) int {
+	return slices.IndexFunc(q.jobs, func(entry job) bool { return entry.ID == id })
 }
 
 func (q *queue) saveAndRedirect(w http.ResponseWriter, r *http.Request, jobs []job) {
@@ -207,16 +280,21 @@ func (q *queue) run() {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for range ticker.C {
-		for q.runNext(services.GetEpisodeVideos, services.SubmitVideos) {
+		for q.runNext(services.GetVideos, services.SubmitVideosWithProgress) {
 		}
 	}
 }
 
-func (q *queue) runNext(lookup func(int64, int, int) []db.Servers, submit func(int64, int, int, []db.Servers)) bool {
+func (q *queue) runNext(lookup func(int64, int, int) []db.Servers, submit func(int64, int, int, []db.Servers, func(int, string) bool, func(int, string))) bool {
 	q.mu.Lock()
+	now := time.Now()
+	if now.Before(q.nextStart) {
+		q.mu.Unlock()
+		return false
+	}
 	index := -1
 	for i, entry := range q.jobs {
-		if entry.Status != "Scheduled" || entry.Next.After(time.Now()) {
+		if entry.Status != "Scheduled" || entry.Next.After(now) {
 			continue
 		}
 		if index < 0 || entry.Next.Before(q.jobs[index].Next) {
@@ -231,30 +309,45 @@ func (q *queue) runNext(lookup func(int64, int, int) []db.Servers, submit func(i
 	entry := jobs[index]
 	entry.Attempts++
 	entry.Status = "Running"
+	entry.Phase = "Checking providers"
 	jobs[index] = entry
 	err := q.save(jobs)
+	started := time.Now()
+	if err == nil {
+		q.nextStart = started.Add(minimumStartSpacing)
+	}
 	q.mu.Unlock()
 	if err != nil {
 		log.Print(err)
 		return false
 	}
 
-	started := time.Now()
 	servers := lookup(entry.TMDB, entry.Season, entry.Episode)
-	var luluvdoo, vidmoly bool
-	for _, server := range servers {
-		switch server.Name {
-		case "Luluvdoo":
-			luluvdoo = true
-		case "Vidmoly":
-			vidmoly = true
+	if len(servers) > 0 {
+		entry.Phase = "Posting videos"
+		q.update(entry)
+		videoKey := func(domainID int, videoID string) string {
+			return strconv.Itoa(domainID) + ":" + videoID
 		}
+		submit(entry.TMDB, entry.Season, entry.Episode, servers, func(domainID int, videoID string) bool {
+			return entry.PostedIDs[videoKey(domainID, videoID)]
+		}, func(domainID int, videoID string) {
+			// Snapshots share maps with saved jobs, so publish a fresh map for each update.
+			counts := make(map[int]int, len(entry.Posted)+1)
+			maps.Copy(counts, entry.Posted)
+			counts[domainID]++
+			entry.Posted = counts
+			ids := make(map[string]bool, len(entry.PostedIDs)+1)
+			maps.Copy(ids, entry.PostedIDs)
+			ids[videoKey(domainID, videoID)] = true
+			entry.PostedIDs = ids
+			q.update(entry)
+		})
 	}
 
 	switch {
-	case luluvdoo && vidmoly:
-		submit(entry.TMDB, entry.Season, entry.Episode, servers)
-		entry.Status = "Submission attempted"
+	case entry.Posted[10] > 0 && entry.Posted[14] > 0:
+		entry.Status = "Luluvdoo and Vidmoly posted"
 	case entry.Attempts > entry.Limit:
 		entry.Status = "Retry limit reached"
 	default:
@@ -264,15 +357,28 @@ func (q *queue) runNext(lookup func(int64, int, int) []db.Servers, submit func(i
 	if entry.Status != "Scheduled" {
 		entry.Next = time.Time{}
 	}
+	entry.Phase = ""
+	return q.update(entry)
+}
 
+func (q *queue) update(entry job) bool {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	jobs = append([]job(nil), q.jobs...)
+	index := q.indexOf(entry.ID)
+	if index < 0 {
+		return false
+	}
+	jobs := append([]job(nil), q.jobs...)
 	jobs[index] = entry
 	if err := q.save(jobs); err != nil {
 		log.Print(err)
 		// Avoid automatically repeating an external submission after a write failure.
-		q.jobs[index].Status = "Interrupted"
+		if entry.Status == "Running" {
+			q.jobs[index] = entry
+		} else {
+			q.jobs[index].Status = "Interrupted"
+			q.jobs[index].Phase = ""
+		}
 		return false
 	}
 	return true

@@ -92,18 +92,22 @@ func GetEpisodeVideos(tmdb_id int64, s, e int) []db.Servers {
 	fmt.Println(formatted.String())*/
 }
 
-func AddVideo(tmdb_id int64, s, e int) {
-	var servers []db.Servers
+func GetVideos(tmdb_id int64, s, e int) []db.Servers {
 	if s == 0 && e == 0 {
-
-		servers = GetMovieVideos(tmdb_id)
-	} else {
-		servers = GetEpisodeVideos(tmdb_id, s, e)
+		return GetMovieVideos(tmdb_id)
 	}
-	SubmitVideos(tmdb_id, s, e, servers)
+	return GetEpisodeVideos(tmdb_id, s, e)
+}
+
+func AddVideo(tmdb_id int64, s, e int) {
+	SubmitVideos(tmdb_id, s, e, GetVideos(tmdb_id, s, e))
 }
 
 func SubmitVideos(tmdb_id int64, s, e int, servers []db.Servers) {
+	SubmitVideosWithProgress(tmdb_id, s, e, servers, nil, nil)
+}
+
+func SubmitVideosWithProgress(tmdb_id int64, s, e int, servers []db.Servers, alreadyPosted func(int, string) bool, posted func(int, string)) {
 	for _, video := range servers {
 		var domainID int
 		switch video.Name {
@@ -123,7 +127,12 @@ func SubmitVideos(tmdb_id int64, s, e int, servers []db.Servers) {
 
 		resolved := GetFinalUrl(video.Key, tmdb_id, s, e)
 		if videoID := videoIDFromLink(resolved.Link); videoID != "" {
-			PostVideo(tmdb_id, s, e, domainID, videoID)
+			if alreadyPosted != nil && alreadyPosted(domainID, videoID) {
+				continue
+			}
+			if PostVideo(tmdb_id, s, e, domainID, videoID) && posted != nil {
+				posted(domainID, videoID)
+			}
 		}
 		time.Sleep(5 * time.Second)
 	}
@@ -156,7 +165,7 @@ func videoIDFromLink(link string) string {
 	return videoID
 }
 
-func PostVideo(tmdb_id int64, s, e, domain_id int, video_id string) {
+func PostVideo(tmdb_id int64, s, e, domain_id int, video_id string) bool {
 	const origin = "http://v63662:2516"
 	const submitURL = origin + "/submit"
 
@@ -175,7 +184,7 @@ func PostVideo(tmdb_id int64, s, e, domain_id int, video_id string) {
 	req, err := http.NewRequest(http.MethodPost, submitURL, strings.NewReader(form.Encode()))
 	if err != nil {
 		fmt.Printf("PostVideo could not build request: %v\n", err)
-		return
+		return false
 	}
 	req.Header.Set("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:160.0) Gecko/20100101 Firefox/160.0")
 	req.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
@@ -197,12 +206,15 @@ func PostVideo(tmdb_id int64, s, e, domain_id int, video_id string) {
 	resp, err := client.Do(req)
 	if err != nil {
 		fmt.Printf("PostVideo request failed: %v\n", err)
-		return
+		return false
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 400 {
 		fmt.Printf("PostVideo received HTTP %s for domain %d\n", resp.Status, domain_id)
+		return false
 	}
+	fmt.Printf("PostVideo %s", video_id)
+	return true
 }
 
 func GetFinalUrl(key string, tmdb_id int64, s, e int) db.PVideoInfo {
