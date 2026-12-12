@@ -215,6 +215,24 @@ func PostVideo(tmdb_id int64, s, e, domain_id int, video_id string) bool {
 		fmt.Printf("PostVideo received HTTP %s for domain %d\n", resp.Status, domain_id)
 		return false
 	}
+	if domain_id == 34 {
+		playlistURL := "https://vid.1x2.space/api/playlists/34/" + url.PathEscape(video_id)
+		playlistReq, err := http.NewRequest(http.MethodPost, playlistURL, nil)
+		if err != nil {
+			fmt.Printf("PostVideo could not build playlist request: %v\n", err)
+			return false
+		}
+		playlistResp, err := client.Do(playlistReq)
+		if err != nil {
+			fmt.Printf("PostVideo playlist request failed: %v\n", err)
+			return false
+		}
+		defer playlistResp.Body.Close()
+		if playlistResp.StatusCode < 200 || playlistResp.StatusCode >= 300 {
+			fmt.Printf("PostVideo playlist request received HTTP %s\n", playlistResp.Status)
+			return false
+		}
+	}
 	fmt.Printf("PostVideo %s", video_id)
 	return true
 }
