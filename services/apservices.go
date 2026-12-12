@@ -121,6 +121,8 @@ func SubmitVideosWithProgress(tmdb_id int64, s, e int, servers []db.Servers, alr
 			domainID = 24
 		case "Vinovo":
 			domainID = 15
+		case "PrimeVid A":
+			domainID = 34
 		default:
 			continue
 		}
