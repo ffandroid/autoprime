@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Usage: ./fix-segments <tmdbId> <season> <episode> [domainId]
+set -euo pipefail
+
+TMDBID="${1:?tmdbId required}"
+SEASON="${2:?season required}"
+EPISODE="${3:?episode required}"
+DOMAIN_ID="${4:-34}"
+
+TOKEN="UixnPloUy7h"
+
+FIND_URL="http://mbpro:2515/api/tv/${TMDBID}/${SEASON}/${EPISODE}/${DOMAIN_ID}"
+
+if [[ "$SEASON" -eq 0 && "$EPISODE" -eq 0 ]]; then
+    FIND_URL="http://mbpro:2515/api/movie/${TMDBID}/${DOMAIN_ID}"
+fi
+
+
+API="https://vid.1x2.space"
+
+resp=$(curl -sS --fail-with-body "$FIND_URL")
+
+# Pull vid + domainId out of the JSON array
+vid=$(jq -r '.[0].vid'            <<<"$resp")
+dom=$(jq -r '.[0].domainId'       <<<"$resp")
+uuid=$(jq -r '.[0].id'            <<<"$resp")   # optional, for logging
+
+# slug = last path segment of vid  → 9oq0
+slug="${vid##*/}"
+
+echo "uuid=$uuid  domainId=$dom  slug=$slug"
+
+curl -N --fail-with-body -X POST \
+  -H "Authorization: Bearer ${TOKEN}" \
+  "${API}/api/playlists/${dom}/${slug}/create" \
+  --data-urlencode "tmdbId=${TMDBID}" \
+  --data-urlencode "season=${SEASON}" \
+  --data-urlencode "episode=${EPISODE}"
