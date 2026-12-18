@@ -412,6 +412,8 @@ func (q *queue) runNext(lookup func(int64, int, int) []db.Servers, submit func(i
 	}
 
 	switch {
+	case entry.Posted[34] > 0:
+		entry.Status = "PrimeVid A posted"
 	case entry.Posted[10] > 0 && entry.Posted[14] > 0:
 		entry.Status = "Luluvdoo and Vidmoly posted"
 	case entry.Attempts > entry.Limit:

@@ -172,6 +172,7 @@ func videoIDFromLink(link string) string {
 }
 
 var playlistPosts sync.WaitGroup
+var playlistPostMu sync.Mutex
 
 // WaitForPlaylistPosts lets the one-shot CLI drain its background requests before exiting.
 func WaitForPlaylistPosts() {
@@ -234,13 +235,19 @@ func PostVideo(tmdb_id int64, s, e, domain_id int, video_id string) bool {
 }
 
 func postToPlaylist(client *http.Client, videoID string) {
-	playlistURL := "https://vid.1x2.space/api/playlists/34/" + url.PathEscape(videoID)
+	playlistPostMu.Lock()
+	defer playlistPostMu.Unlock()
+
+	// The create endpoint streams progress while it rebuilds the playlist.
+	streamClient := *client
+	streamClient.Timeout = 30 * time.Minute
+	playlistURL := "https://vid.1x2.space/api/playlists/34/" + url.PathEscape(videoID) + "/create"
 	req, err := http.NewRequest(http.MethodPost, playlistURL, nil)
 	if err != nil {
 		fmt.Printf("PostVideo could not build playlist request: %v\n", err)
 		return
 	}
-	resp, err := client.Do(req)
+	resp, err := streamClient.Do(req)
 	if err != nil {
 		fmt.Printf("PostVideo playlist request failed for video %q: %v\n", videoID, err)
 		return
@@ -252,6 +259,27 @@ func postToPlaylist(client *http.Client, videoID string) {
 			videoID, resp.Status, strings.TrimSpace(string(body)))
 		if err != nil {
 			fmt.Printf("PostVideo could not read playlist response: %v\n", err)
+		}
+		return
+	}
+
+	decoder := json.NewDecoder(resp.Body)
+	for {
+		var event struct {
+			Event string `json:"event"`
+			ID    string `json:"id"`
+		}
+		if err := decoder.Decode(&event); err != nil {
+			fmt.Printf("Playlist creation for video %q ended before a done event: %v\n", videoID, err)
+			return
+		}
+		switch event.Event {
+		case "done":
+			fmt.Printf("Playlist creation completed for video %q (playlist %q)\n", videoID, event.ID)
+			return
+		case "error":
+			fmt.Printf("Playlist creation returned an error event for video %q\n", videoID)
+			return
 		}
 	}
 }
