@@ -12,6 +12,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ffandroid/autoprime/cfp/cfrepos"
@@ -170,6 +171,13 @@ func videoIDFromLink(link string) string {
 	return videoID
 }
 
+var playlistPosts sync.WaitGroup
+
+// WaitForPlaylistPosts lets the one-shot CLI drain its background requests before exiting.
+func WaitForPlaylistPosts() {
+	playlistPosts.Wait()
+}
+
 func PostVideo(tmdb_id int64, s, e, domain_id int, video_id string) bool {
 	const origin = "http://v63662:2516"
 	const submitURL = origin + "/submit"
@@ -213,31 +221,39 @@ func PostVideo(tmdb_id int64, s, e, domain_id int, video_id string) bool {
 		fmt.Printf("PostVideo request failed: %v\n", err)
 		return false
 	}
-	defer resp.Body.Close()
+	resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 400 {
 		fmt.Printf("PostVideo received HTTP %s for domain %d\n", resp.Status, domain_id)
 		return false
 	}
 	if domain_id == 34 {
-		playlistURL := "https://vid.1x2.space/api/playlists/34/" + url.PathEscape(video_id)
-		playlistReq, err := http.NewRequest(http.MethodPost, playlistURL, nil)
-		if err != nil {
-			fmt.Printf("PostVideo could not build playlist request: %v\n", err)
-			return false
-		}
-		playlistResp, err := client.Do(playlistReq)
-		if err != nil {
-			fmt.Printf("PostVideo playlist request failed: %v\n", err)
-			return false
-		}
-		defer playlistResp.Body.Close()
-		if playlistResp.StatusCode < 200 || playlistResp.StatusCode >= 300 {
-			fmt.Printf("PostVideo playlist request received HTTP %s\n", playlistResp.Status)
-			return false
-		}
+		playlistPosts.Go(func() { postToPlaylist(client, video_id) })
 	}
 	fmt.Printf("PostVideo %s", video_id)
 	return true
+}
+
+func postToPlaylist(client *http.Client, videoID string) {
+	playlistURL := "https://vid.1x2.space/api/playlists/34/" + url.PathEscape(videoID)
+	req, err := http.NewRequest(http.MethodPost, playlistURL, nil)
+	if err != nil {
+		fmt.Printf("PostVideo could not build playlist request: %v\n", err)
+		return
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		fmt.Printf("PostVideo playlist request failed for video %q: %v\n", videoID, err)
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		body, err := io.ReadAll(io.LimitReader(resp.Body, 1024))
+		fmt.Printf("PostVideo playlist request for video %q received HTTP %s, response body: %q\n",
+			videoID, resp.Status, strings.TrimSpace(string(body)))
+		if err != nil {
+			fmt.Printf("PostVideo could not read playlist response: %v\n", err)
+		}
+	}
 }
 
 func GetFinalUrl(key string, tmdb_id int64, s, e int) db.PVideoInfo {

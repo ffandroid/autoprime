@@ -43,4 +43,5 @@ func main() {
 	}
 
 	services.AddVideo(tmdbID, season, episode)
+	services.WaitForPlaylistPosts()
 }

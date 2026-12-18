@@ -32,7 +32,7 @@ echo "uuid=$uuid  domainId=$dom  slug=$slug"
 
 curl -N --fail-with-body -X POST \
   -H "Authorization: Bearer ${TOKEN}" \
-  "${API}/api/playlists/${dom}/${slug}/create" \
+  "${API}/api/playlists/${dom}/${slug}/create?parallel=4" \
   --data-urlencode "tmdbId=${TMDBID}" \
   --data-urlencode "season=${SEASON}" \
   --data-urlencode "episode=${EPISODE}"
