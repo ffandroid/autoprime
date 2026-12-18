@@ -114,7 +114,12 @@
             <td class="episode">{{.TMDB}} · {{if and (eq .Season 0) (eq .Episode 0)}}Movie{{else}}S{{.Season}} E{{.Episode}}{{end}}</td>
             <td>{{if and (eq .Status "Scheduled") (not .Next.IsZero)}}{{date .Next}}{{else}}—{{end}}</td>
             <td>{{.Attempts}}</td>
-            <td>{{if .Phase}}{{.Phase}}{{else if and (eq .Status "Scheduled") .Attempts}}Waiting for retry{{else}}{{.Status}}{{end}}</td>
+            <td>
+              {{if .Phase}}{{.Phase}}{{else if and (eq .Status "Scheduled") .Attempts}}Waiting for retry{{else}}{{.Status}}{{end}}
+              {{range $videoID, $playlist := .Playlists}}
+              <p class="hint">Playlist {{$videoID}} · {{$playlist.Event}}{{with $playlist.Stage}} · {{.}}{{end}} · {{$playlist.Uploaded}} segments uploaded · {{$playlist.Reused}} reused</p>
+              {{end}}
+            </td>
             <td>{{range $domain, $count := .Posted}}<span class="domain-count">{{$domain}} · {{$count}}</span>{{else}}—{{end}}</td>
             <td><div class="actions">
               <form action="/schedule/{{.ID}}/reset" method="post"><button title="Clear the check count and run again now" {{if eq .Status "Running"}}disabled{{end}}>Reset</button></form>

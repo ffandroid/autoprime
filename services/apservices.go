@@ -173,6 +173,23 @@ func videoIDFromLink(link string) string {
 
 var playlistPosts sync.WaitGroup
 var playlistPostMu sync.Mutex
+var playlistStatuses sync.Map
+
+type PlaylistStatus struct {
+	Event    string `json:"event"`
+	ID       string `json:"id"`
+	Stage    string `json:"stage"`
+	Uploaded int    `json:"uploaded"`
+	Reused   int    `json:"reused"`
+}
+
+func GetPlaylistStatus(videoID string) (PlaylistStatus, bool) {
+	status, ok := playlistStatuses.Load(videoID)
+	if !ok {
+		return PlaylistStatus{}, false
+	}
+	return status.(PlaylistStatus), true
+}
 
 // WaitForPlaylistPosts lets the one-shot CLI drain its background requests before exiting.
 func WaitForPlaylistPosts() {
@@ -228,6 +245,7 @@ func PostVideo(tmdb_id int64, s, e, domain_id int, video_id string) bool {
 		return false
 	}
 	if domain_id == 34 {
+		playlistStatuses.LoadOrStore(video_id, PlaylistStatus{Event: "queued"})
 		playlistPosts.Go(func() { postToPlaylist(client, video_id) })
 	}
 	fmt.Printf("PostVideo %s", video_id)
@@ -235,14 +253,23 @@ func PostVideo(tmdb_id int64, s, e, domain_id int, video_id string) bool {
 }
 
 func postToPlaylist(client *http.Client, videoID string) {
+	playlistPostMu.Lock()
+	defer playlistPostMu.Unlock()
+
+	status := PlaylistStatus{Event: "starting"}
+	playlistStatuses.Store(videoID, status)
+	defer func() {
+		if status.Event != "done" {
+			status.Event = "error"
+		}
+		playlistStatuses.Store(videoID, status)
+	}()
+
 	token := strings.TrimSpace(os.Getenv("PLAYLIST_API_TOKEN"))
 	if token == "" {
 		fmt.Printf("Playlist creation for video %q requires PLAYLIST_API_TOKEN\n", videoID)
 		return
 	}
-
-	playlistPostMu.Lock()
-	defer playlistPostMu.Unlock()
 
 	// The create endpoint streams progress while it rebuilds the playlist.
 	streamClient := *client
@@ -272,22 +299,19 @@ func postToPlaylist(client *http.Client, videoID string) {
 
 	decoder := json.NewDecoder(resp.Body)
 	for {
-		var event struct {
-			Event    string `json:"event"`
-			ID       string `json:"id"`
-			Stage    string `json:"stage"`
-			Uploaded int    `json:"uploaded"`
-			Reused   int    `json:"reused"`
-		}
+		var event PlaylistStatus
 		if err := decoder.Decode(&event); err != nil {
 			fmt.Printf("Playlist creation for video %q ended before a done event: %v\n", videoID, err)
 			return
 		}
 		switch event.Event {
 		case "progress":
+			status = event
+			playlistStatuses.Store(videoID, status)
 			fmt.Printf("Playlist video %q event=progress stage=%q uploaded=%d reused=%d\n",
 				videoID, event.Stage, event.Uploaded, event.Reused)
 		case "done":
+			status = event
 			fmt.Printf("Playlist video %q event=done playlist=%q uploaded=%d reused=%d\n",
 				videoID, event.ID, event.Uploaded, event.Reused)
 			return

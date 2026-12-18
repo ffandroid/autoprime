@@ -43,9 +43,14 @@ type job struct {
 }
 
 type dashboard struct {
-	Jobs   []job
+	Jobs   []dashboardJob
 	Now    string
 	Totals map[int]int
+}
+
+type dashboardJob struct {
+	job
+	Playlists map[string]services.PlaylistStatus
 }
 
 type queue struct {
@@ -121,14 +126,28 @@ func (q *queue) dashboard() dashboard {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	data := dashboard{
-		Jobs:   append([]job(nil), q.jobs...),
+		Jobs:   make([]dashboardJob, 0, len(q.jobs)),
 		Now:    time.Now().In(q.zone).Format("2006-01-02T15:04"),
 		Totals: make(map[int]int),
 	}
-	for _, entry := range data.Jobs {
+	for _, entry := range q.jobs {
+		row := dashboardJob{job: entry}
 		for domain, count := range entry.Posted {
 			data.Totals[domain] += count
 		}
+		for key := range entry.PostedIDs {
+			videoID, isPlaylist := strings.CutPrefix(key, "34:")
+			if !isPlaylist {
+				continue
+			}
+			if status, ok := services.GetPlaylistStatus(videoID); ok {
+				if row.Playlists == nil {
+					row.Playlists = make(map[string]services.PlaylistStatus)
+				}
+				row.Playlists[videoID] = status
+			}
+		}
+		data.Jobs = append(data.Jobs, row)
 	}
 	return data
 }
