@@ -266,16 +266,23 @@ func postToPlaylist(client *http.Client, videoID string) {
 	decoder := json.NewDecoder(resp.Body)
 	for {
 		var event struct {
-			Event string `json:"event"`
-			ID    string `json:"id"`
+			Event    string `json:"event"`
+			ID       string `json:"id"`
+			Stage    string `json:"stage"`
+			Uploaded int    `json:"uploaded"`
+			Reused   int    `json:"reused"`
 		}
 		if err := decoder.Decode(&event); err != nil {
 			fmt.Printf("Playlist creation for video %q ended before a done event: %v\n", videoID, err)
 			return
 		}
 		switch event.Event {
+		case "progress":
+			fmt.Printf("Playlist video %q event=progress stage=%q uploaded=%d reused=%d\n",
+				videoID, event.Stage, event.Uploaded, event.Reused)
 		case "done":
-			fmt.Printf("Playlist creation completed for video %q (playlist %q)\n", videoID, event.ID)
+			fmt.Printf("Playlist video %q event=done playlist=%q uploaded=%d reused=%d\n",
+				videoID, event.ID, event.Uploaded, event.Reused)
 			return
 		case "error":
 			fmt.Printf("Playlist creation returned an error event for video %q\n", videoID)
