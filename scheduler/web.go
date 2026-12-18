@@ -100,6 +100,7 @@ func Serve() error {
 	mux.HandleFunc("GET /{$}", render("schedule"))
 	mux.HandleFunc("GET /schedule/status", render("status"))
 	mux.HandleFunc("POST /schedule", q.add)
+	mux.HandleFunc("POST /schedule/clear", q.clear)
 	mux.HandleFunc("POST /schedule/{id}/reset", q.reset)
 	mux.HandleFunc("POST /schedule/{id}/delete", q.delete)
 	server := http.Server{
@@ -186,14 +187,8 @@ func (q *queue) add(w http.ResponseWriter, r *http.Request) {
 		}
 		tmdb, tmdbErr := strconv.ParseInt(fields[0], 10, 64)
 		s, seasonErr := strconv.Atoi(fields[1])
-		startText, endText, isRange := strings.Cut(fields[2], "-")
-		if !isRange {
-			endText = startText
-		}
-		start, startErr := strconv.Atoi(startText)
-		end, endErr := strconv.Atoi(endText)
-		isMovie := s == 0 && start == 0 && !isRange
-		if tmdbErr != nil || seasonErr != nil || startErr != nil || endErr != nil || tmdb <= 0 || s < 0 || (!isMovie && start <= 0) || end < start {
+		start, end, valid := episodeRange(fields[2], s)
+		if tmdbErr != nil || seasonErr != nil || !valid || tmdb <= 0 || s < 0 {
 			http.Error(w, fmt.Sprintf("Invalid episode or range on line %d", i+1), http.StatusBadRequest)
 			return
 		}
@@ -222,6 +217,71 @@ func (q *queue) add(w http.ResponseWriter, r *http.Request) {
 		entries[i].ID = lastID
 	}
 	q.saveAndRedirect(w, r, append(entries, q.jobs...))
+}
+
+func episodeRange(value string, season int) (start, end int, valid bool) {
+	first, last, isRange := strings.Cut(value, "-")
+	if !isRange {
+		last = first
+	}
+	start, startErr := strconv.Atoi(first)
+	end, endErr := strconv.Atoi(last)
+	isMovie := season == 0 && start == 0 && !isRange
+	return start, end, startErr == nil && endErr == nil && (start > 0 || isMovie) && end >= start
+}
+
+func (q *queue) clear(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "Invalid clear form", http.StatusBadRequest)
+		return
+	}
+	fields := strings.Fields(r.PostForm.Get("command"))
+	if len(fields) < 2 || len(fields) > 4 || fields[0] != "clear" {
+		http.Error(w, "Use clear <tmdb_id> [season] [episode or range]", http.StatusBadRequest)
+		return
+	}
+	tmdb, err := strconv.ParseInt(fields[1], 10, 64)
+	if err != nil || tmdb <= 0 {
+		http.Error(w, "Invalid TMDB ID", http.StatusBadRequest)
+		return
+	}
+	var season, start, end int
+	if len(fields) >= 3 {
+		season, err = strconv.Atoi(fields[2])
+		if err != nil || season < 0 {
+			http.Error(w, "Invalid season", http.StatusBadRequest)
+			return
+		}
+	}
+	if len(fields) == 4 {
+		var valid bool
+		start, end, valid = episodeRange(fields[3], season)
+		if !valid {
+			http.Error(w, "Invalid episode or range", http.StatusBadRequest)
+			return
+		}
+	}
+
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	remaining := make([]job, 0, len(q.jobs))
+	for _, entry := range q.jobs {
+		if entry.TMDB != tmdb || (len(fields) >= 3 && entry.Season != season) ||
+			(len(fields) == 4 && (entry.Episode < start || entry.Episode > end)) {
+			remaining = append(remaining, entry)
+			continue
+		}
+		if entry.Status == "Running" {
+			http.Error(w, "Wait for the matching job to finish before clearing", http.StatusConflict)
+			return
+		}
+	}
+	if len(remaining) == len(q.jobs) {
+		http.Redirect(w, r, "/", http.StatusSeeOther)
+		return
+	}
+	q.saveAndRedirect(w, r, remaining)
 }
 
 func (q *queue) reset(w http.ResponseWriter, r *http.Request) {

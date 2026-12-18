@@ -59,6 +59,12 @@
         <p class="hint" id="retry-hint">The first check is separate. Use 0 to check once.</p>
         <button class="add">Schedule</button>
       </form>
+      <form action="/schedule/clear" method="post">
+        <label for="clear-command">Clear scheduled jobs</label>
+        <input id="clear-command" name="command" placeholder="clear 61387 3 1-4" aria-describedby="clear-hint" required>
+        <p class="hint" id="clear-hint">Omit the episode range to clear a season. Omit the season too to clear all jobs for that TMDB ID.</p>
+        <button class="add">Clear jobs</button>
+      </form>
     </section>
     <section>
       <div class="heading"><h2>Scheduled episodes</h2><a href="/">Refresh</a></div>
