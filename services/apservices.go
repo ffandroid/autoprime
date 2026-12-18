@@ -108,9 +108,13 @@ func SubmitVideos(tmdb_id int64, s, e int, servers []db.Servers) {
 }
 
 func SubmitVideosWithProgress(tmdb_id int64, s, e int, servers []db.Servers, alreadyPosted func(int, string) bool, posted func(int, string)) {
+
 	for _, video := range servers {
 		var domainID int
+
 		switch video.Name {
+		case "PrimeVid A":
+			domainID = 34
 		case "Luluvdoo":
 			domainID = 10
 		case "Vidmoly":
@@ -121,8 +125,7 @@ func SubmitVideosWithProgress(tmdb_id int64, s, e int, servers []db.Servers, alr
 			domainID = 24
 		case "Vinovo":
 			domainID = 15
-		case "PrimeVid A":
-			domainID = 34
+
 		default:
 			continue
 		}
