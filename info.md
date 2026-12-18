@@ -23,3 +23,4 @@ curl -N --fail-with-body -X POST \
   https://vid.1x2.space/api/playlists/35/29f5/create
 
   PLAYLIST_API_TOKEN
+  v
