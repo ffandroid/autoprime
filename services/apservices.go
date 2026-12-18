@@ -235,6 +235,12 @@ func PostVideo(tmdb_id int64, s, e, domain_id int, video_id string) bool {
 }
 
 func postToPlaylist(client *http.Client, videoID string) {
+	token := strings.TrimSpace(os.Getenv("PLAYLIST_API_TOKEN"))
+	if token == "" {
+		fmt.Printf("Playlist creation for video %q requires PLAYLIST_API_TOKEN\n", videoID)
+		return
+	}
+
 	playlistPostMu.Lock()
 	defer playlistPostMu.Unlock()
 
@@ -247,6 +253,7 @@ func postToPlaylist(client *http.Client, videoID string) {
 		fmt.Printf("PostVideo could not build playlist request: %v\n", err)
 		return
 	}
+	req.Header.Set("Authorization", "Bearer "+token)
 	resp, err := streamClient.Do(req)
 	if err != nil {
 		fmt.Printf("PostVideo playlist request failed for video %q: %v\n", videoID, err)

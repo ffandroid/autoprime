@@ -14,3 +14,12 @@ curl 'http://v63662:2516/submit' \
   -H 'Upgrade-Insecure-Requests: 1' \
   -H 'Priority: u=0, i' \
   --data-raw 'content_type=tv&domain_id=10&vid=0lcm1finzenj&tmdb_id=62185&season=12&episode=2'
+
+
+
+
+curl -N --fail-with-body -X POST \
+  -H "Authorization: Bearer UixnPloUy7h" \
+  https://vid.1x2.space/api/playlists/35/29f5/create
+
+  PLAYLIST_API_TOKEN
