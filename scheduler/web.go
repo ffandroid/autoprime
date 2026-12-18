@@ -238,16 +238,22 @@ func (q *queue) clear(w http.ResponseWriter, r *http.Request) {
 	}
 	fields := strings.Fields(r.PostForm.Get("command"))
 	if len(fields) < 2 || len(fields) > 4 || fields[0] != "clear" {
-		http.Error(w, "Use clear <tmdb_id> [season] [episode or range]", http.StatusBadRequest)
+		http.Error(w, "Use clear all or clear <tmdb_id> [season] [episode or range]", http.StatusBadRequest)
 		return
 	}
-	tmdb, err := strconv.ParseInt(fields[1], 10, 64)
-	if err != nil || tmdb <= 0 {
-		http.Error(w, "Invalid TMDB ID", http.StatusBadRequest)
-		return
+	clearAll := len(fields) == 2 && fields[1] == "all"
+	var tmdb int64
+	if !clearAll {
+		var err error
+		tmdb, err = strconv.ParseInt(fields[1], 10, 64)
+		if err != nil || tmdb <= 0 {
+			http.Error(w, "Invalid TMDB ID", http.StatusBadRequest)
+			return
+		}
 	}
 	var season, start, end int
 	if len(fields) >= 3 {
+		var err error
 		season, err = strconv.Atoi(fields[2])
 		if err != nil || season < 0 {
 			http.Error(w, "Invalid season", http.StatusBadRequest)
@@ -267,7 +273,7 @@ func (q *queue) clear(w http.ResponseWriter, r *http.Request) {
 	defer q.mu.Unlock()
 	remaining := make([]job, 0, len(q.jobs))
 	for _, entry := range q.jobs {
-		if entry.TMDB != tmdb || (len(fields) >= 3 && entry.Season != season) ||
+		if (!clearAll && entry.TMDB != tmdb) || (len(fields) >= 3 && entry.Season != season) ||
 			(len(fields) == 4 && (entry.Episode < start || entry.Episode > end)) {
 			remaining = append(remaining, entry)
 			continue
