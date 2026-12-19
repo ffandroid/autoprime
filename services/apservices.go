@@ -245,11 +245,22 @@ func PostVideo(tmdb_id int64, s, e, domain_id int, video_id string) bool {
 		return false
 	}
 	if domain_id == 34 {
-		playlistStatuses.LoadOrStore(video_id, PlaylistStatus{Event: "queued"})
-		playlistPosts.Go(func() { postToPlaylist(client, video_id) })
+		queuePlaylistPost(client, video_id)
 	}
 	fmt.Printf("PostVideo %s", video_id)
 	return true
+}
+
+func queuePlaylistPost(client *http.Client, videoID string) {
+	queued := PlaylistStatus{Event: "queued"}
+	status, exists := playlistStatuses.LoadOrStore(videoID, queued)
+	if exists {
+		// Only a failed request can be queued again.
+		if status.(PlaylistStatus).Event != "error" || !playlistStatuses.CompareAndSwap(videoID, status, queued) {
+			return
+		}
+	}
+	playlistPosts.Go(func() { postToPlaylist(client, videoID) })
 }
 
 func postToPlaylist(client *http.Client, videoID string) {
